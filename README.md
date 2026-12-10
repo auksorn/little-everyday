@@ -78,8 +78,8 @@ npm run preview
 
 ## Deploy บน GitHub Pages
 
-โปรเจกต์นี้ตั้งค่าให้ build เป็น GitHub Pages ผ่าน [GitHub Actions](.github/workflows/deploy-pages.yml)
-เมื่อ push ไปยัง branch `main` ระบบจะติดตั้ง dependency, build และ deploy อัตโนมัติ
+เว็บถูก deploy จาก branch `gh-pages` โดย GitHub Pages
+เมื่อแก้ไขเว็บ ให้ build ใหม่แล้วอัปเดตไฟล์ใน branch `gh-pages`
 
 URL ของเว็บ: https://auksorn.github.io/little-everyday/
 
