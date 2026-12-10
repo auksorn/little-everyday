@@ -1,0 +1,330 @@
+<script setup>
+import { computed, ref } from 'vue'
+import AppIcon from '../components/AppIcon.vue'
+import CongratsOverlay from '../components/CongratsOverlay.vue'
+import ToolTopbar from '../components/ToolTopbar.vue'
+import { useTasks } from '../composables/useTasks'
+import { useSettings } from '../composables/useSettings'
+import { useToast } from '../composables/useToast'
+import { relativeTime } from '../lib/date'
+import { toneFor } from '../lib/emoji'
+
+const props = defineProps({
+  goalId: { type: String, required: true },
+})
+
+const emit = defineEmits(['back'])
+
+const {
+  getGoal,
+  getStats,
+  addTodo,
+  toggleTodo,
+  removeTodo,
+  clearDone,
+  clearTodos,
+  restoreTodos,
+  completeGoal,
+  reopenGoal,
+} = useTasks()
+
+const { showToast } = useToast()
+const { settings } = useSettings()
+
+const goal = computed(() => getGoal(props.goalId))
+const stats = computed(() => getStats(props.goalId))
+
+const pendingTodos = computed(() =>
+  goal.value
+    ? [...goal.value.todos]
+        .filter((todo) => !todo.done)
+        .sort((a, b) => a.createdAt - b.createdAt)
+    : [],
+)
+const doneTodos = computed(() =>
+  goal.value
+    ? [...goal.value.todos]
+        .filter((todo) => todo.done)
+        .sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0))
+    : [],
+)
+
+const allDone = computed(() => Boolean(goal.value?.todos.length) && !pendingTodos.value.length)
+const hasDone = computed(() => doneTodos.value.length > 0)
+const tone = computed(() => toneFor(goal.value?.title || ''))
+const isCompleted = computed(() => Boolean(goal.value?.completedAt))
+const canComplete = computed(
+  () => Boolean(goal.value) && !isCompleted.value && stats.value.todoCount > 0 && !stats.value.pendingCount,
+)
+
+const newTodo = ref('')
+const inputEl = ref(null)
+const congratsOpen = ref(false)
+const completedSummary = ref(null)
+
+function handleComplete() {
+  const result = completeGoal(props.goalId)
+  if (!result) return
+
+  if (!settings.value.celebrate) {
+    showToast(`เก็บเป้าหมาย “${result.goal.title}” เข้าประวัติแล้ว`)
+    return
+  }
+
+  completedSummary.value = {
+    name: result.goal.title,
+    itemCount: result.stats.todoCount,
+  }
+  congratsOpen.value = true
+}
+
+function handleCongratsClose() {
+  congratsOpen.value = false
+  emit('back')
+}
+
+function handleReopen() {
+  const reopened = reopenGoal(props.goalId)
+  if (!reopened) return
+  showToast(`เปิดเป้าหมาย “${reopened.title}” อีกครั้ง`)
+}
+
+function handleAdd() {
+  const result = addTodo(props.goalId, newTodo.value)
+  if (!result.ok) {
+    if (result.reason === 'duplicate') showToast('มีสิ่งที่ต้องทำข้อนี้อยู่แล้ว')
+    return
+  }
+
+  newTodo.value = ''
+  inputEl.value?.focus()
+  showToast('เพิ่มสิ่งที่ต้องทำแล้ว')
+}
+
+function handleToggle(todo) {
+  toggleTodo(props.goalId, todo.id)
+}
+
+function handleRemove(todo) {
+  const removed = removeTodo(props.goalId, todo.id)
+  if (!removed) return
+
+  showToast(`ลบ “${removed.text}” แล้ว`, {
+    label: 'เลิกทำ',
+    run: () => restoreTodos(props.goalId, [removed]),
+  })
+}
+
+function handleClearDone() {
+  const removed = clearDone(props.goalId)
+  if (!removed.length) return
+
+  showToast(`ล้างข้อที่ทำแล้ว ${removed.length} ข้อ`, {
+    label: 'เลิกทำ',
+    run: () => restoreTodos(props.goalId, removed),
+  })
+}
+
+function handleClearTodos() {
+  const removed = clearTodos(props.goalId)
+  if (!removed.length) return
+
+  showToast(`ล้างทั้งเป้าหมายแล้ว ${removed.length} ข้อ`, {
+    label: 'เลิกทำ',
+    run: () => restoreTodos(props.goalId, removed),
+  })
+}
+</script>
+
+<template>
+  <main
+    v-if="goal"
+    class="app"
+    :class="{ 'app--tasks': stats.todoCount, 'app--tasks-complete': canComplete }"
+  >
+    <ToolTopbar back-label="กลับไปหน้าเป้าหมาย" @back="$emit('back')" />
+
+    <header class="list-hero">
+      <span class="list-hero-emoji" :class="`tone-${tone}`" aria-hidden="true">
+        {{ goal.emoji }}
+      </span>
+      <div class="list-hero-text">
+        <p class="list-hero-eyebrow">{{ isCompleted ? 'ประวัติการทำรายการ' : 'เป้าหมาย' }}</p>
+        <h1>{{ goal.title }}</h1>
+        <p class="list-hero-sub">
+          {{ stats.todoCount }} สิ่งที่ต้องทำ
+          <template v-if="stats.doneCount"> · ทำแล้ว {{ stats.doneCount }}/{{ stats.todoCount }}</template>
+        </p>
+      </div>
+    </header>
+
+    <div v-if="isCompleted" class="history-banner">
+      <span class="history-banner-icon" aria-hidden="true">
+        <AppIcon name="check" :size="16" />
+      </span>
+      <div class="history-banner-text">
+        <strong>เป้าหมายนี้เสร็จแล้ว</strong>
+        <span>เก็บไว้ในประวัติ {{ relativeTime(goal.completedAt) }}</span>
+      </div>
+      <button type="button" class="history-banner-btn" @click="handleReopen">
+        เปิดอีกครั้ง
+      </button>
+    </div>
+
+    <div v-if="stats.todoCount && !isCompleted" class="list-toolbar">
+      <span class="list-toolbar-count">
+        <template v-if="stats.pendingCount">เหลือ {{ stats.pendingCount }} ข้อ</template>
+        <template v-else>ทำครบแล้ว</template>
+      </span>
+      <button type="button" class="clear-list-btn" @click="handleClearTodos">
+        <AppIcon name="trash" :size="13" />
+        ล้างรายการ
+      </button>
+    </div>
+
+    <form v-if="!isCompleted" class="add-card add-card--simple" @submit.prevent="handleAdd">
+      <div class="add-row">
+        <div class="add-input-wrap">
+          <input
+            ref="inputEl"
+            v-model="newTodo"
+            class="add-input"
+            type="text"
+            maxlength="160"
+            placeholder="พิมพ์สิ่งที่ต้องทำ…"
+            aria-label="เพิ่มสิ่งที่ต้องทำ"
+            autocomplete="off"
+          />
+        </div>
+        <button class="add-btn" type="submit" :disabled="!newTodo.trim()" aria-label="เพิ่มสิ่งที่ต้องทำ">
+          <AppIcon name="plus" :size="21" />
+        </button>
+      </div>
+    </form>
+
+    <section v-if="!isCompleted" class="section" aria-labelledby="goal-todo-heading">
+      <div class="section-head">
+        <h2 id="goal-todo-heading">
+          ต้องทำ
+          <span class="count-badge">{{ pendingTodos.length }}</span>
+        </h2>
+        <button v-if="hasDone" type="button" class="text-btn" @click="handleClearDone">
+          ล้างที่ทำแล้ว
+        </button>
+      </div>
+
+      <TransitionGroup name="list" tag="ul" class="list">
+        <li v-for="todo in pendingTodos" :key="todo.id" class="task-item">
+          <button type="button" class="task-main" @click="handleToggle(todo)">
+            <span class="task-check" aria-hidden="true"></span>
+            <span class="task-name">{{ todo.text }}</span>
+          </button>
+          <button
+            type="button"
+            class="task-delete"
+            :aria-label="`ลบ ${todo.text}`"
+            @click="handleRemove(todo)"
+          >
+            <AppIcon name="trash" :size="15" />
+          </button>
+        </li>
+      </TransitionGroup>
+
+      <Transition name="fade" mode="out-in">
+        <div v-if="!pendingTodos.length" class="empty empty--slim" :class="{ 'empty--done': allDone }">
+          <span class="empty-icon" :class="{ 'empty-icon--done': allDone }">
+            <AppIcon :name="allDone ? 'check' : 'checklist'" :size="28" />
+          </span>
+          <p class="empty-title">{{ allDone ? 'ทำครบทุกข้อแล้ว!' : 'ยังไม่มีสิ่งที่ต้องทำ' }}</p>
+          <p class="empty-text">
+            {{
+              allDone
+                ? 'เก็บงานเรียบร้อยแล้ว พักผ่อนได้เต็มที่'
+                : 'พิมพ์สิ่งที่ต้องทำด้านบน แล้วค่อยไล่ทีละข้อ'
+            }}
+          </p>
+        </div>
+      </Transition>
+    </section>
+
+    <section v-if="hasDone" class="section" aria-labelledby="goal-done-heading">
+      <div class="section-head">
+        <h2 id="goal-done-heading">
+          ทำแล้ว
+          <span class="count-badge count-badge--peach">{{ doneTodos.length }}</span>
+        </h2>
+      </div>
+
+      <TransitionGroup name="list" tag="ul" class="list list--bought">
+        <li v-for="todo in doneTodos" :key="todo.id" class="task-item task-item--done">
+          <button type="button" class="task-main" :disabled="isCompleted" @click="handleToggle(todo)">
+            <span class="task-check task-check--done" aria-hidden="true">
+              <AppIcon name="check" :size="13" />
+            </span>
+            <span class="task-name">{{ todo.text }}</span>
+          </button>
+          <button
+            v-if="!isCompleted"
+            type="button"
+            class="task-delete"
+            :aria-label="`ลบ ${todo.text}`"
+            @click="handleRemove(todo)"
+          >
+            <AppIcon name="trash" :size="15" />
+          </button>
+        </li>
+      </TransitionGroup>
+    </section>
+
+    <footer class="footer">
+      <AppIcon name="lock" :size="13" />
+      {{ isCompleted ? 'เป้าหมายนี้ถูกเก็บไว้ในประวัติแล้ว' : 'แตะที่งานเพื่อทำเครื่องหมายว่าเสร็จ' }}
+    </footer>
+  </main>
+
+  <main v-else class="app">
+    <ToolTopbar back-label="กลับไปหน้าเป้าหมาย" @back="$emit('back')" />
+
+    <div class="empty empty--slim">
+      <span class="empty-icon empty-icon--peach"><AppIcon name="checklist" :size="28" /></span>
+      <p class="empty-title">ไม่พบเป้าหมายนี้</p>
+      <p class="empty-text">อาจถูกลบไปแล้ว กลับไปเลือกเป้าหมายอื่นได้เลย</p>
+    </div>
+  </main>
+
+  <Transition name="dock">
+    <div v-if="goal && stats.todoCount && !isCompleted && !congratsOpen" class="dock-wrap">
+      <div class="dock" aria-label="สรุปความคืบหน้าของเป้าหมาย">
+        <div class="dock-main">
+          <div class="dock-total">
+            <span class="dock-label">เป้าหมายนี้</span>
+            <strong class="dock-amount">{{ stats.doneCount }}/{{ stats.todoCount }} ข้อ</strong>
+          </div>
+
+          <div class="dock-progress">
+            <span class="dock-count">
+              {{ allDone ? 'ครบแล้ว!' : 'ทำแล้ว' }}
+              <strong>{{ stats.doneCount }}/{{ stats.todoCount }}</strong>
+            </span>
+            <div class="dock-bar">
+              <i :style="{ width: `${stats.progress}%` }" />
+            </div>
+          </div>
+        </div>
+
+        <button v-if="canComplete" type="button" class="dock-complete" @click="handleComplete">
+          <AppIcon name="check" :size="17" />
+          ทำรายการเสร็จสิ้น
+        </button>
+      </div>
+    </div>
+  </Transition>
+
+  <CongratsOverlay
+    :open="congratsOpen"
+    kind="tasks"
+    :name="completedSummary?.name || ''"
+    :item-count="completedSummary?.itemCount || 0"
+    @close="handleCongratsClose"
+  />
+</template>

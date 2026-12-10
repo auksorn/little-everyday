@@ -1,0 +1,39 @@
+const months = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.']
+const weekdays = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์']
+
+export function thaiDate(date = new Date()) {
+  return `วัน${weekdays[date.getDay()]} · ${date.getDate()} ${months[date.getMonth()]}`
+}
+
+export function greeting(date = new Date()) {
+  const hour = date.getHours()
+  if (hour < 12) return 'อรุณสวัสดิ์'
+  if (hour < 17) return 'สวัสดีตอนบ่าย'
+  return 'สวัสดีตอนเย็น'
+}
+
+function clock(date) {
+  const hours = String(date.getHours()).padStart(2, '0')
+  const minutes = String(date.getMinutes()).padStart(2, '0')
+  return `${hours}:${minutes}`
+}
+
+export function relativeTime(timestamp) {
+  const time = Number(timestamp)
+  if (!Number.isFinite(time)) return ''
+
+  const now = new Date()
+  const date = new Date(time)
+  const diff = now.getTime() - time
+
+  if (diff >= 0 && diff < 60_000) return 'เมื่อสักครู่'
+  if (diff >= 0 && diff < 3_600_000) return `${Math.max(1, Math.floor(diff / 60_000))} นาทีที่แล้ว`
+
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const startOfYesterday = startOfToday - 86_400_000
+
+  if (time >= startOfToday) return `วันนี้ ${clock(date)}`
+  if (time >= startOfYesterday) return `เมื่อวาน ${clock(date)}`
+
+  return `${date.getDate()} ${months[date.getMonth()]} ${clock(date)}`
+}
