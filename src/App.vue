@@ -18,7 +18,7 @@ watch(route, () => dismissToast())
 </script>
 
 <template>
-  <Transition name="view" mode="out-in">
+  <Transition name="view">
     <HomeView v-if="route === 'home'" key="home" @open="go" />
     <ShoppingListsView
       v-else-if="route === 'shopping'"

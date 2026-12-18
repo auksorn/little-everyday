@@ -32,6 +32,7 @@
 
 html {
   -webkit-text-size-adjust: 100%;
+  background: var(--bg);
 }
 
 body {
@@ -3350,23 +3351,20 @@ input:focus-visible {
   transform: translate(-50%, 10px);
 }
 
-.view-enter-active {
-  transition: opacity 0.26s ease;
-}
-
+.view-enter-active,
 .view-leave-active {
-  transition: opacity 0.14s ease;
+  transition: none;
 }
 
 .view-enter-from,
 .view-leave-to {
-  opacity: 0;
+  opacity: 1;
 }
 
 @keyframes rise {
   from {
-    opacity: 0;
-    transform: translateY(14px);
+    opacity: 0.72;
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
