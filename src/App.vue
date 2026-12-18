@@ -18,35 +18,33 @@ watch(route, () => dismissToast())
 </script>
 
 <template>
-  <Transition name="view">
-    <HomeView v-if="route === 'home'" key="home" @open="go" />
-    <ShoppingListsView
-      v-else-if="route === 'shopping'"
-      key="shopping"
-      @back="go('home')"
-      @open="(id) => go(`shopping/${id}`)"
-    />
-    <ShoppingDetailView
-      v-else-if="route.startsWith('shopping/')"
-      :key="route"
-      :list-id="route.slice('shopping/'.length)"
-      @back="go('shopping')"
-    />
-    <TasksListView
-      v-else-if="route === 'tasks'"
-      key="tasks"
-      @back="go('home')"
-      @open="(id) => go(`tasks/${id}`)"
-    />
-    <TaskDetailView
-      v-else-if="route.startsWith('tasks/')"
-      :key="route"
-      :goal-id="route.slice('tasks/'.length)"
-      @back="go('tasks')"
-    />
-    <NotesView v-else-if="route === 'notes'" key="notes" @back="go('home')" />
-    <SettingsView v-else-if="route === 'settings'" key="settings" @back="go('home')" />
-  </Transition>
+  <HomeView v-if="route === 'home'" key="home" @open="go" />
+  <ShoppingListsView
+    v-else-if="route === 'shopping'"
+    key="shopping"
+    @back="go('home')"
+    @open="(id) => go(`shopping/${id}`)"
+  />
+  <ShoppingDetailView
+    v-else-if="route.startsWith('shopping/')"
+    :key="route"
+    :list-id="route.slice('shopping/'.length)"
+    @back="go('shopping')"
+  />
+  <TasksListView
+    v-else-if="route === 'tasks'"
+    key="tasks"
+    @back="go('home')"
+    @open="(id) => go(`tasks/${id}`)"
+  />
+  <TaskDetailView
+    v-else-if="route.startsWith('tasks/')"
+    :key="route"
+    :goal-id="route.slice('tasks/'.length)"
+    @back="go('tasks')"
+  />
+  <NotesView v-else-if="route === 'notes'" key="notes" @back="go('home')" />
+  <SettingsView v-else-if="route === 'settings'" key="settings" @back="go('home')" />
 
   <AppToast :raised="route.startsWith('shopping/') || route.startsWith('tasks/')" />
 </template>
