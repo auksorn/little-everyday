@@ -13,14 +13,21 @@ function parseHash() {
 const route = ref(parseHash())
 let listening = false
 
+function syncFromLocation() {
+  route.value = parseHash()
+  window.scrollTo(0, 0)
+}
+
 function startListening() {
   if (listening || typeof window === 'undefined') return
   listening = true
 
-  window.addEventListener('hashchange', () => {
-    route.value = parseHash()
-    window.scrollTo(0, 0)
-  })
+  if ('scrollRestoration' in window.history) {
+    window.history.scrollRestoration = 'manual'
+  }
+
+  window.addEventListener('popstate', syncFromLocation)
+  window.addEventListener('hashchange', syncFromLocation)
 }
 
 export function useHashRoute() {
@@ -32,7 +39,15 @@ export function useHashRoute() {
       window.scrollTo({ top: 0, behavior: 'smooth' })
       return
     }
-    window.location.hash = `#/${name}`
+
+    const hash = `#/${name}`
+    try {
+      window.history.pushState({ route: name }, '', hash)
+      route.value = name
+      window.scrollTo(0, 0)
+    } catch {
+      window.location.hash = hash
+    }
   }
 
   return { route, go }
