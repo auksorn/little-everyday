@@ -1,0 +1,26 @@
+{
+  "name": "ของจด · little everyday",
+  "short_name": "ของจด",
+  "description": "ลิสต์ของที่ต้องซื้อ สิ่งที่ต้องทำ และโน้ตสั้น ๆ ในที่เดียว",
+  "lang": "th",
+  "start_url": "/little-everyday/",
+  "scope": "/little-everyday/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f2e9",
+  "theme_color": "#f6f2e9",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
