@@ -9,8 +9,6 @@ const props = defineProps({
   itemCount: { type: Number, default: 0 },
   total: { type: Number, default: 0 },
   kind: { type: String, default: 'shopping' },
-  partial: { type: Boolean, default: false },
-  remainingCount: { type: Number, default: 0 },
 })
 
 const isTasks = computed(() => props.kind === 'tasks')
@@ -69,36 +67,14 @@ onBeforeUnmount(() => {
           </div>
 
           <span class="celebrate-emoji" aria-hidden="true">🎉</span>
-          <p class="celebrate-eyebrow">
-            {{
-              isTasks
-                ? partial
-                  ? 'ทำเสร็จบางส่วนแล้ว'
-                  : 'ทำครบทุกข้อแล้ว'
-                : partial
-                  ? 'หยิบเสร็จบางส่วนแล้ว'
-                  : 'ซื้อของครบแล้ว'
-            }}
-          </p>
+          <p class="celebrate-eyebrow">{{ isTasks ? 'ทำครบทุกข้อแล้ว' : 'ซื้อของครบแล้ว' }}</p>
           <h2 id="celebrate-title">เยี่ยมมาก!</h2>
           <p v-if="isTasks" class="celebrate-text">
-            <template v-if="partial">
-              เป้าหมาย “{{ name }}” เก็บ {{ itemCount }} ข้อที่ทำแล้ว<br />
-              เหลืออีก {{ remainingCount }} ข้อ
-            </template>
-            <template v-else>
-              เป้าหมาย “{{ name }}” ทำครบ {{ itemCount }} ข้อ
-            </template>
+            เป้าหมาย “{{ name }}” ทำครบ {{ itemCount }} ข้อ
           </p>
           <p v-else class="celebrate-text">
-            <template v-if="partial">
-              list “{{ name }}” เก็บ {{ itemCount }} อย่างที่หยิบแล้ว<br />
-              รวม ฿{{ formatBaht(total) }} · เหลืออีก {{ remainingCount }} อย่าง
-            </template>
-            <template v-else>
-              list “{{ name }}” ครบ {{ itemCount }} อย่าง<br />
-              รวมทั้งหมด ฿{{ formatBaht(total) }}
-            </template>
+            list “{{ name }}” ครบ {{ itemCount }} อย่าง<br />
+            รวมทั้งหมด ฿{{ formatBaht(total) }}
           </p>
 
           <button ref="actionBtn" type="button" class="confirm-btn" @click="close">
@@ -107,16 +83,7 @@ onBeforeUnmount(() => {
           </button>
 
           <p class="celebrate-hint">
-            <template v-if="partial">
-              {{
-                isTasks
-                  ? 'ข้อที่ทำแล้วถูกเก็บเข้าประวัติ ส่วนที่เหลือยังอยู่ในเป้าหมาย'
-                  : 'รายการที่หยิบแล้วถูกเก็บเข้าประวัติ ส่วนที่เหลือยังอยู่ใน list'
-              }}
-            </template>
-            <template v-else>
-              {{ isTasks ? 'เป้าหมายนี้ถูกเก็บเข้าประวัติแล้ว' : 'รายการนี้ถูกเก็บเข้าประวัติแล้ว' }}
-            </template>
+            {{ isTasks ? 'เป้าหมายนี้ถูกเก็บเข้าประวัติแล้ว' : 'รายการนี้ถูกเก็บเข้าประวัติแล้ว' }}
           </p>
         </div>
       </div>

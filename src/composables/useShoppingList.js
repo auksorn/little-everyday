@@ -297,29 +297,10 @@ function completeList(id) {
   if (!list || list.completedAt) return null
 
   const stats = statsFor(list)
-  if (!stats.pickedCount) return null
-
-  if (stats.pendingCount) {
-    const historyList = {
-      ...list,
-      id: uid(),
-      completedAt: Date.now(),
-      items: list.items.filter((item) => item.picked).map((item) => ({ ...item })),
-    }
-    list.items = list.items.filter((item) => !item.picked)
-    lists.value.push(historyList)
-
-    return {
-      list,
-      record: historyList,
-      stats: statsFor(historyList),
-      partial: true,
-      remainingCount: list.items.length,
-    }
-  }
+  if (!stats.itemCount || stats.pendingCount) return null
 
   list.completedAt = Date.now()
-  return { list, record: list, stats, partial: false, remainingCount: 0 }
+  return { list, stats }
 }
 
 function reopenList(id) {
