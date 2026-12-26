@@ -54,7 +54,7 @@ const hasDone = computed(() => doneTodos.value.length > 0)
 const tone = computed(() => toneFor(goal.value?.title || ''))
 const isCompleted = computed(() => Boolean(goal.value?.completedAt))
 const canComplete = computed(
-  () => Boolean(goal.value) && !isCompleted.value && stats.value.todoCount > 0 && !stats.value.pendingCount,
+  () => Boolean(goal.value) && !isCompleted.value && stats.value.doneCount > 0,
 )
 
 const newTodo = ref('')
@@ -66,14 +66,21 @@ function handleComplete() {
   const result = completeGoal(props.goalId)
   if (!result) return
 
+  const name = result.record.title
   if (!settings.value.celebrate) {
-    showToast(`เก็บเป้าหมาย “${result.goal.title}” เข้าประวัติแล้ว`)
+    showToast(
+      result.partial
+        ? `เก็บ ${result.stats.doneCount} ข้อที่ทำแล้วของ “${name}” เข้าประวัติแล้ว · เหลือ ${result.remainingCount} ข้อ`
+        : `เก็บเป้าหมาย “${name}” เข้าประวัติแล้ว`,
+    )
     return
   }
 
   completedSummary.value = {
-    name: result.goal.title,
+    name,
     itemCount: result.stats.todoCount,
+    partial: result.partial,
+    remainingCount: result.remainingCount,
   }
   congratsOpen.value = true
 }
@@ -314,7 +321,7 @@ function handleClearTodos() {
 
         <button v-if="canComplete" type="button" class="dock-complete" @click="handleComplete">
           <AppIcon name="check" :size="17" />
-          ทำรายการเสร็จสิ้น
+          {{ allDone ? 'ทำรายการเสร็จสิ้น' : 'เสร็จสิ้นส่วนที่ทำแล้ว' }}
         </button>
       </div>
     </div>
@@ -325,6 +332,8 @@ function handleClearTodos() {
     kind="tasks"
     :name="completedSummary?.name || ''"
     :item-count="completedSummary?.itemCount || 0"
+    :partial="completedSummary?.partial || false"
+    :remaining-count="completedSummary?.remainingCount || 0"
     @close="handleCongratsClose"
   />
 </template>

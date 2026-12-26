@@ -172,10 +172,29 @@ function completeGoal(id) {
   if (!goal || goal.completedAt) return null
 
   const stats = statsFor(goal)
-  if (!stats.todoCount || stats.pendingCount) return null
+  if (!stats.doneCount) return null
+
+  if (stats.pendingCount) {
+    const historyGoal = {
+      ...goal,
+      id: uid(),
+      completedAt: Date.now(),
+      todos: goal.todos.filter((todo) => todo.done).map((todo) => ({ ...todo })),
+    }
+    goal.todos = goal.todos.filter((todo) => !todo.done)
+    goals.value.push(historyGoal)
+
+    return {
+      goal,
+      record: historyGoal,
+      stats: statsFor(historyGoal),
+      partial: true,
+      remainingCount: goal.todos.length,
+    }
+  }
 
   goal.completedAt = Date.now()
-  return { goal, stats }
+  return { goal, record: goal, stats, partial: false, remainingCount: 0 }
 }
 
 function reopenGoal(id) {

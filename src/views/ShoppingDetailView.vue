@@ -71,7 +71,7 @@ const tone = computed(() => list.value?.color || 'sage')
 const ringColor = computed(() => toneMeta(tone.value).ring)
 const isCompleted = computed(() => Boolean(list.value?.completedAt))
 const canComplete = computed(
-  () => Boolean(list.value) && !isCompleted.value && stats.value.itemCount > 0 && !stats.value.pendingCount,
+  () => Boolean(list.value) && !isCompleted.value && stats.value.pickedCount > 0,
 )
 
 const newName = ref('')
@@ -88,15 +88,22 @@ function handleComplete() {
   const result = completeList(props.listId)
   if (!result) return
 
+  const name = result.record.name
   if (!settings.value.celebrate) {
-    showToast(`เก็บ list “${result.list.name}” เข้าประวัติแล้ว`)
+    showToast(
+      result.partial
+        ? `เก็บ ${result.stats.pickedCount} อย่างที่หยิบแล้วของ “${name}” เข้าประวัติแล้ว · เหลือ ${result.remainingCount} อย่าง`
+        : `เก็บ list “${name}” เข้าประวัติแล้ว`,
+    )
     return
   }
 
   completedSummary.value = {
-    name: result.list.name,
-    itemCount: result.stats.itemCount,
+    name,
+    itemCount: result.stats.pickedCount,
     total: result.stats.totalSpent,
+    partial: result.partial,
+    remainingCount: result.remainingCount,
   }
   congratsOpen.value = true
 }
@@ -474,7 +481,7 @@ function handleClearList() {
 
         <button v-if="canComplete" type="button" class="dock-complete" @click="handleComplete">
           <AppIcon name="check" :size="17" />
-          ทำรายการเสร็จสิ้น
+          {{ allDone ? 'ทำรายการเสร็จสิ้น' : 'เสร็จสิ้นส่วนที่หยิบแล้ว' }}
         </button>
       </div>
     </div>
@@ -515,6 +522,8 @@ function handleClearList() {
     :name="completedSummary?.name || ''"
     :item-count="completedSummary?.itemCount || 0"
     :total="completedSummary?.total || 0"
+    :partial="completedSummary?.partial || false"
+    :remaining-count="completedSummary?.remainingCount || 0"
     @close="handleCongratsClose"
   />
 </template>

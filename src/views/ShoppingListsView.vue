@@ -90,16 +90,23 @@ function handleFinish(list) {
   const result = completeList(list.id)
   if (!result) return
 
+  const name = result.record.name
   if (!settings.value.celebrate) {
-    showToast(`เก็บ list “${result.list.name}” เข้าประวัติแล้ว`)
+    showToast(
+      result.partial
+        ? `เก็บ ${result.stats.pickedCount} อย่างที่หยิบแล้วของ “${name}” เข้าประวัติแล้ว · เหลือ ${result.remainingCount} อย่าง`
+        : `เก็บ list “${name}” เข้าประวัติแล้ว`,
+    )
     nextTick(() => historySection.value?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
     return
   }
 
   completedSummary.value = {
-    name: result.list.name,
-    itemCount: result.stats.itemCount,
+    name,
+    itemCount: result.stats.pickedCount,
     total: result.stats.totalSpent,
+    partial: result.partial,
+    remainingCount: result.remainingCount,
   }
   congratsOpen.value = true
 }
@@ -220,13 +227,13 @@ async function handleCongratsClose() {
           </div>
 
           <button
-            v-if="stats.itemCount && !stats.pendingCount"
+            v-if="stats.itemCount && stats.pickedCount"
             type="button"
             class="list-card-finish"
             @click="handleFinish(list)"
           >
             <AppIcon name="check" :size="15" />
-            ทำรายการเสร็จสิ้น
+            {{ stats.pendingCount ? 'เสร็จสิ้นส่วนที่หยิบแล้ว' : 'ทำรายการเสร็จสิ้น' }}
           </button>
 
           <button
@@ -325,6 +332,8 @@ async function handleCongratsClose() {
       :name="completedSummary?.name || ''"
       :item-count="completedSummary?.itemCount || 0"
       :total="completedSummary?.total || 0"
+      :partial="completedSummary?.partial || false"
+      :remaining-count="completedSummary?.remainingCount || 0"
       @close="handleCongratsClose"
     />
   </main>

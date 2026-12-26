@@ -63,15 +63,22 @@ function handleFinish(goal) {
   const result = completeGoal(goal.id)
   if (!result) return
 
+  const name = result.record.title
   if (!settings.value.celebrate) {
-    showToast(`เก็บเป้าหมาย “${result.goal.title}” เข้าประวัติแล้ว`)
+    showToast(
+      result.partial
+        ? `เก็บ ${result.stats.doneCount} ข้อที่ทำแล้วของ “${name}” เข้าประวัติแล้ว · เหลือ ${result.remainingCount} ข้อ`
+        : `เก็บเป้าหมาย “${name}” เข้าประวัติแล้ว`,
+    )
     nextTick(() => historySection.value?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
     return
   }
 
   completedSummary.value = {
-    name: result.goal.title,
+    name,
     itemCount: result.stats.todoCount,
+    partial: result.partial,
+    remainingCount: result.remainingCount,
   }
   congratsOpen.value = true
 }
@@ -196,13 +203,13 @@ function handleReopen(goal) {
           </div>
 
           <button
-            v-if="stats.todoCount && !stats.pendingCount"
+            v-if="stats.todoCount && stats.doneCount"
             type="button"
             class="list-card-finish"
             @click="handleFinish(goal)"
           >
             <AppIcon name="check" :size="15" />
-            ทำรายการเสร็จสิ้น
+            {{ stats.pendingCount ? 'เสร็จสิ้นส่วนที่ทำแล้ว' : 'ทำรายการเสร็จสิ้น' }}
           </button>
 
           <button
@@ -284,6 +291,8 @@ function handleReopen(goal) {
       kind="tasks"
       :name="completedSummary?.name || ''"
       :item-count="completedSummary?.itemCount || 0"
+      :partial="completedSummary?.partial || false"
+      :remaining-count="completedSummary?.remainingCount || 0"
       @close="handleCongratsClose"
     />
   </main>
