@@ -1,5 +1,5 @@
 <script setup>
-import { watch } from 'vue'
+import { onBeforeUnmount, onMounted, watch } from 'vue'
 import HomeView from './views/HomeView.vue'
 import ShoppingListsView from './views/ShoppingListsView.vue'
 import ShoppingDetailView from './views/ShoppingDetailView.vue'
@@ -10,9 +10,36 @@ import SettingsView from './views/SettingsView.vue'
 import AppToast from './components/AppToast.vue'
 import { useHashRoute } from './composables/useHashRoute'
 import { useToast } from './composables/useToast'
+import { useShoppingList } from './composables/useShoppingList'
+import { startReminders } from './composables/useReminders'
 
 const { route, go } = useHashRoute()
-const { dismissToast } = useToast()
+const { dismissToast, showToast } = useToast()
+const { processRecurring } = useShoppingList()
+
+let stopReminders = () => {}
+let recurringTimer = null
+
+function handleRecurring() {
+  const result = processRecurring()
+  if (result.added.length) {
+    const listNames = [...new Set(result.added.map((entry) => entry.list.name))]
+    showToast(
+      `เพิ่มของซื้อซ้ำอัตโนมัติ ${result.added.length} อย่างใน “${listNames[0]}” แล้ว`,
+    )
+  }
+}
+
+onMounted(() => {
+  stopReminders = startReminders()
+  handleRecurring()
+  recurringTimer = window.setInterval(handleRecurring, 300_000)
+})
+
+onBeforeUnmount(() => {
+  stopReminders()
+  if (recurringTimer) window.clearInterval(recurringTimer)
+})
 
 watch(route, () => dismissToast())
 </script>

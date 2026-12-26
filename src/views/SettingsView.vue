@@ -6,6 +6,7 @@ import { useNotes } from '../composables/useNotes'
 import { useSettings } from '../composables/useSettings'
 import { useShoppingList } from '../composables/useShoppingList'
 import { useTasks } from '../composables/useTasks'
+import { useToast } from '../composables/useToast'
 
 defineEmits(['back'])
 
@@ -13,11 +14,16 @@ const { settings } = useSettings()
 const { lists } = useShoppingList()
 const { goals } = useTasks()
 const { notes } = useNotes()
+const { showToast } = useToast()
 
 const QUICK_OPTIONS = [3, 6, 9]
 
 const resetOpen = ref(false)
 const resetSheet = ref(null)
+const restoreInput = ref(null)
+const restoreOpen = ref(false)
+const restoreSheet = ref(null)
+const restorePreview = ref(null)
 
 const counts = computed(() => ({
   lists: lists.value.length,
@@ -33,12 +39,131 @@ function setQuickCount(value) {
   settings.value.quickCount = value
 }
 
+function toggleNotify() {
+  if (settings.value.notifyDue) {
+    settings.value.notifyDue = false
+    return
+  }
+
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    showToast('เบราว์เซอร์นี้ไม่รองรับการแจ้งเตือน')
+    return
+  }
+
+  const apply = (permission) => {
+    if (permission === 'granted') {
+      settings.value.notifyDue = true
+      showToast('เปิดการแจ้งเตือนเมื่อถึงกำหนดแล้ว')
+    } else {
+      settings.value.notifyDue = false
+      showToast('ยังไม่ได้รับอนุญาตให้แจ้งเตือน')
+    }
+  }
+
+  if (Notification.permission === 'default') {
+    Notification.requestPermission().then(apply).catch(() => apply('denied'))
+    return
+  }
+  apply(Notification.permission)
+}
+
+function exportBackup() {
+  try {
+    const data = {}
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index)
+      if (key && key.startsWith('khong-jod.')) {
+        data[key] = localStorage.getItem(key)
+      }
+    }
+
+    const payload = {
+      app: 'little-everyday',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      data,
+    }
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `little-everyday-backup-${new Date().toISOString().slice(0, 10)}.json`
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    showToast('ดาวน์โหลดไฟล์สำรองแล้ว')
+  } catch {
+    showToast('สำรองข้อมูลไม่สำเร็จ')
+  }
+}
+
+function chooseRestoreFile() {
+  restoreInput.value?.click()
+}
+
+function onRestoreFile(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+
+  const reader = new FileReader()
+  reader.onload = () => {
+    try {
+      const parsed = JSON.parse(String(reader.result))
+      const data = parsed?.data
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('bad')
+      const entries = Object.entries(data).filter(
+        ([key, value]) => key.startsWith('khong-jod.') && typeof value === 'string',
+      )
+      if (!entries.length) throw new Error('empty')
+      for (const [, value] of entries) JSON.parse(value)
+
+      restorePreview.value = { entries, fileName: file.name }
+      restoreOpen.value = true
+    } catch {
+      showToast('ไฟล์สำรองไม่ถูกต้อง หรือไม่มีข้อมูลของแอป')
+    }
+  }
+  reader.onerror = () => showToast('อ่านไฟล์ไม่สำเร็จ')
+  reader.readAsText(file)
+}
+
+function closeRestore() {
+  restoreOpen.value = false
+  restorePreview.value = null
+}
+
+function confirmRestore() {
+  const entries = restorePreview.value?.entries || []
+  if (!entries.length) return
+  try {
+    const keys = Object.keys(localStorage).filter((key) => key.startsWith('khong-jod.'))
+    for (const key of keys) localStorage.removeItem(key)
+    for (const [key, value] of entries) localStorage.setItem(key, value)
+  } catch {
+    /* storage might be unavailable */
+  }
+
+  restoreOpen.value = false
+  window.location.hash = '#/home'
+  window.location.reload()
+}
+
 watch(resetOpen, async (open) => {
-  document.body.classList.toggle('no-scroll', open)
+  document.body.classList.toggle('no-scroll', open || restoreOpen.value)
   if (!open) return
 
   await nextTick()
   resetSheet.value?.focus({ preventScroll: true })
+})
+
+watch(restoreOpen, async (open) => {
+  document.body.classList.toggle('no-scroll', open || resetOpen.value)
+  if (!open) return
+
+  await nextTick()
+  restoreSheet.value?.focus({ preventScroll: true })
 })
 
 function closeReset() {
@@ -55,6 +180,8 @@ function resetAll() {
     localStorage.setItem('khong-jod.tasks.v2', '[]')
     localStorage.setItem('khong-jod.notes.v1', '[]')
     localStorage.setItem('khong-jod.shopping.itemHistory.v1', '[]')
+    localStorage.setItem('khong-jod.shopping.templates.v1', '[]')
+    localStorage.setItem('khong-jod.shopping.recurring.v1', '[]')
   } catch {
     /* storage might be unavailable — reload still resets this session */
   }
@@ -64,17 +191,19 @@ function resetAll() {
 }
 
 function onKeydown(event) {
-  if (!resetOpen.value) return
+  const anyOpen = resetOpen.value || restoreOpen.value
+  if (!anyOpen) return
 
   if (event.key === 'Escape') {
     event.preventDefault()
-    closeReset()
+    if (restoreOpen.value) closeRestore()
+    else closeReset()
     return
   }
 
   if (event.key !== 'Tab') return
 
-  const root = resetSheet.value
+  const root = restoreOpen.value ? restoreSheet.value : resetSheet.value
   if (!root) return
 
   const focusable = [...root.querySelectorAll(
@@ -169,6 +298,25 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
+        <div class="setting-row">
+          <div class="setting-copy">
+            <span id="notify-label" class="setting-name">แจ้งเตือนงานถึงกำหนด</span>
+            <span class="setting-desc">
+              แจ้งเตือนบนอุปกรณ์เมื่อเป้าหมายหรือสิ่งที่ต้องทำถึงกำหนด (ต้องอนุญาตการแจ้งเตือน)
+            </span>
+          </div>
+          <button
+            type="button"
+            class="switch"
+            role="switch"
+            :aria-checked="settings.notifyDue"
+            aria-labelledby="notify-label"
+            @click="toggleNotify"
+          >
+            <span class="switch-knob" aria-hidden="true" />
+          </button>
+        </div>
+
         <div class="setting-row setting-row--stack">
           <div class="setting-copy">
             <span id="quick-count-label" class="setting-name">จำนวนปุ่มลัด</span>
@@ -202,6 +350,26 @@ onBeforeUnmount(() => {
           list {{ counts.lists }} รายการ · เป้าหมาย {{ counts.goals }} รายการ · โน้ต
           {{ counts.notes }} รายการ
         </p>
+
+        <div class="backup-actions">
+          <button type="button" class="backup-btn" @click="exportBackup">
+            <AppIcon name="download" :size="15" />
+            สำรองข้อมูล
+          </button>
+          <button type="button" class="backup-btn" @click="chooseRestoreFile">
+            <AppIcon name="upload" :size="15" />
+            นำเข้าข้อมูลสำรอง
+          </button>
+          <input
+            ref="restoreInput"
+            class="sr-only"
+            type="file"
+            accept="application/json,.json"
+            tabindex="-1"
+            aria-hidden="true"
+            @change="onRestoreFile"
+          />
+        </div>
 
         <button type="button" class="reset-btn" @click="resetOpen = true">
           <AppIcon name="trash" :size="15" />
@@ -270,6 +438,56 @@ onBeforeUnmount(() => {
           </div>
 
           <p class="sheet-note">ข้อมูลจะหายถาวรจากเครื่องนี้</p>
+        </div>
+      </section>
+    </Transition>
+
+    <Transition name="fade">
+      <div v-if="restoreOpen" class="sheet-backdrop" @click="closeRestore" />
+    </Transition>
+
+    <Transition name="sheet">
+      <section
+        v-if="restoreOpen"
+        ref="restoreSheet"
+        class="sheet reset-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="restore-title"
+        tabindex="-1"
+      >
+        <div class="sheet-grab" aria-hidden="true" />
+
+        <button type="button" class="sheet-close" aria-label="ปิดหน้าต่าง" @click="closeRestore">
+          <AppIcon name="x" :size="16" />
+        </button>
+
+        <header class="sheet-head">
+          <span class="sheet-icon" aria-hidden="true">
+            <AppIcon name="upload" :size="21" />
+          </span>
+          <div class="sheet-heading">
+            <h2 id="restore-title" class="sheet-title">นำเข้าข้อมูลสำรอง?</h2>
+            <p class="sheet-sub">{{ restorePreview?.fileName || 'ไฟล์สำรอง' }}</p>
+          </div>
+        </header>
+
+        <div class="sheet-body">
+          <div class="reset-summary">
+            <p>ข้อมูลปัจจุบันจะถูกแทนที่ด้วยไฟล์สำรอง</p>
+            <ul>
+              <li>มีข้อมูลในไฟล์ {{ restorePreview?.entries?.length || 0 }} ส่วน</li>
+              <li>list, เป้าหมาย, โน้ต, แม่แบบ, รายการซื้อซ้ำ และการตั้งค่าจะถูกเขียนทับ</li>
+              <li>หน้าจะ reload ใหม่หลังนำเข้าเสร็จ</li>
+            </ul>
+          </div>
+
+          <div class="reset-actions">
+            <button type="button" class="reset-cancel" @click="closeRestore">ยกเลิก</button>
+            <button type="button" class="reset-confirm" @click="confirmRestore">นำเข้าข้อมูล</button>
+          </div>
+
+          <p class="sheet-note">แนะนำให้สำรองข้อมูลปัจจุบันไว้ก่อนนำเข้า</p>
         </div>
       </section>
     </Transition>

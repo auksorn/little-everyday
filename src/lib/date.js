@@ -37,3 +37,67 @@ export function relativeTime(timestamp) {
 
   return `${date.getDate()} ${months[date.getMonth()]} ${clock(date)}`
 }
+
+export function toDateInputValue(date = new Date()) {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+export function isValidDueDate(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+}
+
+function parseDueDate(value) {
+  if (!isValidDueDate(value)) return null
+  const [year, month, day] = value.split('-').map(Number)
+  const date = new Date(year, month - 1, day)
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) return null
+  return date
+}
+
+export function formatDueDate(value) {
+  const date = parseDueDate(value)
+  if (!date) return ''
+  return `${date.getDate()} ${months[date.getMonth()]} ${date.getFullYear() + 543}`
+}
+
+export function dueStatus(value, now = new Date()) {
+  const date = parseDueDate(value)
+  if (!date) return null
+
+  const today = toDateInputValue(now)
+  if (value < today) {
+    return {
+      state: 'overdue',
+      label: `เลยกำหนด ${formatDueDate(value)}`,
+      shortLabel: 'เลยกำหนด',
+    }
+  }
+  if (value === today) {
+    return { state: 'today', label: 'ครบกำหนดวันนี้', shortLabel: 'วันนี้' }
+  }
+
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+  if (value === toDateInputValue(tomorrow)) {
+    return { state: 'soon', label: 'ครบกำหนดพรุ่งนี้', shortLabel: 'พรุ่งนี้' }
+  }
+
+  return {
+    state: 'upcoming',
+    label: `ครบกำหนด ${formatDueDate(value)}`,
+    shortLabel: formatDueDate(value),
+  }
+}
+
+export function monthLabel(timestamp) {
+  const time = Number(timestamp)
+  if (!Number.isFinite(time)) return ''
+  const date = new Date(time)
+  return `${months[date.getMonth()]} ${date.getFullYear() + 543}`
+}

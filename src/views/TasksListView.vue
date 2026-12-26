@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import CongratsOverlay from '../components/CongratsOverlay.vue'
 import ProgressRing from '../components/ProgressRing.vue'
@@ -7,7 +7,7 @@ import ToolTopbar from '../components/ToolTopbar.vue'
 import { useTasks } from '../composables/useTasks'
 import { useSettings } from '../composables/useSettings'
 import { useToast } from '../composables/useToast'
-import { relativeTime } from '../lib/date'
+import { dueStatus, relativeTime } from '../lib/date'
 import { toneFor } from '../lib/emoji'
 
 defineEmits(['back', 'open'])
@@ -23,6 +23,16 @@ const {
 } = useTasks()
 const { showToast } = useToast()
 const { settings } = useSettings()
+
+const historyQuery = ref('')
+const filteredCompletedGoals = computed(() => {
+  const query = historyQuery.value.trim().toLowerCase()
+  if (!query) return completedGoalsWithStats.value
+  return completedGoalsWithStats.value.filter(({ goal }) => {
+    if (goal.title.toLowerCase().includes(query)) return true
+    return goal.todos.some((todo) => todo.text.toLowerCase().includes(query))
+  })
+})
 
 const presets = [
   { emoji: '🧹', name: 'งานบ้าน' },
@@ -188,6 +198,15 @@ function handleReopen(goal) {
                 <span class="list-spent">ทำแล้ว {{ stats.doneCount }}/{{ stats.todoCount }} ข้อ</span>
               </span>
               <span v-else class="list-card-hint">แตะเพื่อเริ่มจด</span>
+
+              <span
+                v-if="goal.dueDate"
+                class="due-badge"
+                :class="`due-badge--${dueStatus(goal.dueDate)?.state || 'upcoming'}`"
+              >
+                <AppIcon name="calendar" :size="11" />
+                {{ dueStatus(goal.dueDate)?.label }}
+              </span>
             </div>
 
             <span class="list-card-side">
@@ -238,8 +257,27 @@ function handleReopen(goal) {
         </h2>
       </div>
 
+      <div class="search-field">
+        <AppIcon name="search" :size="15" />
+        <input
+          v-model="historyQuery"
+          type="search"
+          placeholder="ค้นหาชื่อเป้าหมายหรือข้อที่ทำในประวัติ…"
+          aria-label="ค้นหาประวัติเป้าหมาย"
+        />
+        <button
+          v-if="historyQuery"
+          type="button"
+          class="search-clear"
+          aria-label="ล้างคำค้นหา"
+          @click="historyQuery = ''"
+        >
+          <AppIcon name="x" :size="12" />
+        </button>
+      </div>
+
       <TransitionGroup name="list" tag="ul" class="history-list">
-        <li v-for="{ goal, stats } in completedGoalsWithStats" :key="goal.id" class="history-card">
+        <li v-for="{ goal, stats } in filteredCompletedGoals" :key="goal.id" class="history-card">
           <span class="history-emoji" :class="`tone-${toneFor(goal.title)}`" aria-hidden="true">
             {{ goal.emoji }}
           </span>
@@ -272,6 +310,8 @@ function handleReopen(goal) {
           </div>
         </li>
       </TransitionGroup>
+
+      <p v-if="!filteredCompletedGoals.length" class="search-empty">ไม่พบประวัติที่ค้นหา</p>
     </section>
 
     <footer class="footer">

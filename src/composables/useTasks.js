@@ -11,6 +11,10 @@ function uid() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`
 }
 
+function sanitizeDueDate(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null
+}
+
 function sanitizeTodo(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.text !== 'string') return null
   const text = raw.text.trim().slice(0, 160)
@@ -23,6 +27,7 @@ function sanitizeTodo(raw) {
     done,
     createdAt: Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : Date.now(),
     doneAt: done && Number.isFinite(Number(raw.doneAt)) ? Number(raw.doneAt) : done ? Date.now() : null,
+    dueDate: sanitizeDueDate(raw.dueDate),
   }
 }
 
@@ -34,6 +39,7 @@ function createGoalRecord(title, todos = []) {
     emoji: guessGoalEmoji(clean),
     createdAt: Date.now(),
     completedAt: null,
+    dueDate: null,
     todos,
   }
 }
@@ -50,6 +56,7 @@ function sanitizeGoal(raw) {
     createdAt: Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : Date.now(),
     completedAt:
       raw.completedAt && Number.isFinite(Number(raw.completedAt)) ? Number(raw.completedAt) : null,
+    dueDate: sanitizeDueDate(raw.dueDate),
     todos: Array.isArray(raw.todos) ? raw.todos.map(sanitizeTodo).filter(Boolean) : [],
   }
 }
@@ -186,7 +193,7 @@ function reopenGoal(id) {
   return goal
 }
 
-function addTodo(goalId, text) {
+function addTodo(goalId, text, dueDate = null) {
   const goal = getGoal(goalId)
   if (!goal) return { ok: false, reason: 'missing' }
 
@@ -204,9 +211,48 @@ function addTodo(goalId, text) {
     done: false,
     createdAt: Date.now(),
     doneAt: null,
+    dueDate: sanitizeDueDate(dueDate),
   }
   goal.todos.push(todo)
   return { ok: true, todo }
+}
+
+function updateTodo(goalId, todoId, text) {
+  const goal = getGoal(goalId)
+  if (!goal) return { ok: false, reason: 'missing' }
+  const todo = goal.todos.find((entry) => entry.id === todoId)
+  if (!todo) return { ok: false, reason: 'missing' }
+
+  const clean = String(text).trim().replace(/\s+/g, ' ')
+  if (!clean) return { ok: false, reason: 'empty' }
+
+  const duplicate = goal.todos.some(
+    (entry) =>
+      entry.id !== todoId &&
+      entry.done === todo.done &&
+      entry.text.toLowerCase() === clean.toLowerCase(),
+  )
+  if (duplicate) return { ok: false, reason: 'duplicate' }
+
+  todo.text = clean.slice(0, 160)
+  return { ok: true, todo }
+}
+
+function setTodoDue(goalId, todoId, dueDate) {
+  const goal = getGoal(goalId)
+  if (!goal) return null
+  const todo = goal.todos.find((entry) => entry.id === todoId)
+  if (!todo) return null
+
+  todo.dueDate = sanitizeDueDate(dueDate)
+  return todo
+}
+
+function setGoalDue(goalId, dueDate) {
+  const goal = getGoal(goalId)
+  if (!goal) return null
+  goal.dueDate = sanitizeDueDate(dueDate)
+  return goal
 }
 
 function toggleTodo(goalId, todoId) {
@@ -280,6 +326,9 @@ export function useTasks() {
     removeGoal,
     restoreGoal,
     addTodo,
+    updateTodo,
+    setTodoDue,
+    setGoalDue,
     toggleTodo,
     removeTodo,
     clearDone,

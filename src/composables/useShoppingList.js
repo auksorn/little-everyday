@@ -1,13 +1,17 @@
 import { computed, ref, watch } from 'vue'
 import { guessEmoji, guessListEmoji } from '../lib/emoji'
 import { colorFor, normalizeColor } from '../lib/listStyle'
+import { monthLabel } from '../lib/date'
 import { loadArray, loadValue, saveValue } from '../lib/storage'
 
 const STORAGE_KEY = 'khong-jod.shopping.v2'
 const LEGACY_KEY = 'khong-jod.shopping.v1'
 const ITEM_HISTORY_KEY = 'khong-jod.shopping.itemHistory.v1'
+const TEMPLATES_KEY = 'khong-jod.shopping.templates.v1'
+const RECURRING_KEY = 'khong-jod.shopping.recurring.v1'
 const MAX_LIST_NAME = 40
 const MAX_ITEM_NAME = 80
+const DAY_MS = 86_400_000
 
 function uid() {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID()
@@ -156,6 +160,295 @@ if (!itemHistory.value.length) {
   }
 }
 
+function sanitizeTemplate(raw) {
+  if (!raw || typeof raw !== 'object' || typeof raw.name !== 'string') return null
+  const name = raw.name.trim().slice(0, MAX_LIST_NAME)
+  if (!name) return null
+
+  const seen = new Set()
+  const items = []
+  if (Array.isArray(raw.items)) {
+    for (const entry of raw.items) {
+      if (!entry || typeof entry !== 'object' || typeof entry.name !== 'string') continue
+      const itemName = entry.name.trim().slice(0, MAX_ITEM_NAME)
+      const key = itemName.toLowerCase()
+      if (!itemName || seen.has(key)) continue
+      seen.add(key)
+      items.push({
+        name: itemName,
+        emoji: typeof entry.emoji === 'string' && entry.emoji ? entry.emoji.slice(0, 8) : guessEmoji(itemName),
+      })
+    }
+  }
+
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : uid(),
+    name,
+    emoji: typeof raw.emoji === 'string' && raw.emoji ? raw.emoji : guessListEmoji(name),
+    color: normalizeColor(raw.color, name),
+    items,
+    createdAt: Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : Date.now(),
+  }
+}
+
+const templates = ref(loadArray(TEMPLATES_KEY).map(sanitizeTemplate).filter(Boolean))
+
+watch(
+  templates,
+  (value) => {
+    saveValue(TEMPLATES_KEY, value)
+  },
+  { deep: true },
+)
+
+function listNameTaken(name, excludeId = '') {
+  const key = String(name).trim().toLowerCase()
+  return lists.value.some((list) => list.id !== excludeId && list.name.toLowerCase() === key)
+}
+
+function uniqueListName(base) {
+  const clean = String(base).trim().slice(0, MAX_LIST_NAME) || 'ซื้อของ'
+  if (!listNameTaken(clean)) return clean
+  let index = 2
+  while (true) {
+    const suffix = ` ${index}`
+    const candidate = `${clean.slice(0, MAX_LIST_NAME - suffix.length)}${suffix}`
+    if (!listNameTaken(candidate)) return candidate
+    index += 1
+  }
+}
+
+function saveListAsTemplate(listId) {
+  const list = getList(listId)
+  if (!list || !list.items.length) return null
+
+  const seen = new Set()
+  const items = []
+  for (const item of list.items) {
+    const key = item.name.trim().toLowerCase()
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    items.push({ name: item.name, emoji: item.emoji || guessEmoji(item.name) })
+  }
+
+  const existing = templates.value.find(
+    (template) => template.name.toLowerCase() === list.name.toLowerCase(),
+  )
+  if (existing) {
+    existing.emoji = list.emoji
+    existing.color = list.color
+    existing.items = items
+    return { template: existing, updated: true }
+  }
+
+  const template = {
+    id: uid(),
+    name: list.name,
+    emoji: list.emoji,
+    color: list.color,
+    items,
+    createdAt: Date.now(),
+  }
+  templates.value.push(template)
+  return { template, updated: false }
+}
+
+function createListFromTemplate(templateId) {
+  const template = templates.value.find((entry) => entry.id === templateId)
+  if (!template) return null
+
+  const list = createListRecord(uniqueListName(template.name))
+  list.emoji = template.emoji
+  list.color = template.color
+  list.items = template.items.map((entry) => ({
+    id: uid(),
+    name: entry.name,
+    emoji: entry.emoji || guessEmoji(entry.name),
+    createdAt: Date.now(),
+    picked: false,
+    qty: 0,
+    unitPrice: 0,
+    total: 0,
+    pickedAt: null,
+  }))
+  lists.value.push(list)
+  return { ok: true, list, template }
+}
+
+function removeTemplate(templateId) {
+  const index = templates.value.findIndex((entry) => entry.id === templateId)
+  if (index === -1) return null
+  const [removed] = templates.value.splice(index, 1)
+  return removed
+}
+
+function restoreTemplate(template) {
+  if (!template || templates.value.some((entry) => entry.id === template.id)) return
+  templates.value.push(template)
+}
+
+function sanitizeRecurringRule(raw) {
+  if (!raw || typeof raw !== 'object' || typeof raw.listId !== 'string') return null
+  if (typeof raw.name !== 'string') return null
+  const name = raw.name.trim().slice(0, MAX_ITEM_NAME)
+  if (!name) return null
+
+  const intervalDays = [7, 14, 30].includes(Number(raw.intervalDays))
+    ? Number(raw.intervalDays)
+    : 30
+  const listName = typeof raw.listName === 'string' && raw.listName.trim()
+    ? raw.listName.trim().slice(0, MAX_LIST_NAME)
+    : 'ซื้อของ'
+
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : uid(),
+    listId: raw.listId,
+    listName,
+    listEmoji: typeof raw.listEmoji === 'string' && raw.listEmoji ? raw.listEmoji.slice(0, 8) : guessListEmoji(listName),
+    listColor: normalizeColor(raw.listColor, listName),
+    name,
+    emoji: typeof raw.emoji === 'string' && raw.emoji ? raw.emoji.slice(0, 8) : guessEmoji(name),
+    intervalDays,
+    nextAt: Number.isFinite(Number(raw.nextAt)) ? Number(raw.nextAt) : Date.now(),
+    lastAddedAt: Number.isFinite(Number(raw.lastAddedAt)) ? Number(raw.lastAddedAt) : null,
+  }
+}
+
+const recurringRules = ref(loadArray(RECURRING_KEY).map(sanitizeRecurringRule).filter(Boolean))
+
+watch(
+  recurringRules,
+  (value) => {
+    saveValue(RECURRING_KEY, value)
+  },
+  { deep: true },
+)
+
+function recurringDaysFor(listId, name) {
+  const key = historyKey(name)
+  if (!key) return 0
+  const rule = recurringRules.value.find(
+    (entry) => entry.listId === listId && historyKey(entry.name) === key,
+  )
+  return rule ? rule.intervalDays : 0
+}
+
+function setRecurring(listId, itemId, days) {
+  const list = getList(listId)
+  if (!list) return null
+  const item = list.items.find((entry) => entry.id === itemId)
+  if (!item) return null
+
+  const key = historyKey(item.name)
+  const index = recurringRules.value.findIndex(
+    (entry) => entry.listId === listId && historyKey(entry.name) === key,
+  )
+  const safeDays = [7, 14, 30].includes(Number(days)) ? Number(days) : 0
+
+  if (!safeDays) {
+    if (index !== -1) recurringRules.value.splice(index, 1)
+    return null
+  }
+
+  const existing = index !== -1 ? recurringRules.value[index] : null
+  const nextAt =
+    existing && existing.intervalDays === safeDays && existing.nextAt > Date.now()
+      ? existing.nextAt
+      : Date.now() + safeDays * DAY_MS
+
+  if (existing) {
+    existing.listName = list.name
+    existing.listEmoji = list.emoji
+    existing.listColor = list.color
+    existing.name = item.name
+    existing.emoji = item.emoji || guessEmoji(item.name)
+    existing.intervalDays = safeDays
+    existing.nextAt = nextAt
+    return existing
+  }
+
+  const rule = {
+    id: uid(),
+    listId: list.id,
+    listName: list.name,
+    listEmoji: list.emoji,
+    listColor: list.color,
+    name: item.name,
+    emoji: item.emoji || guessEmoji(item.name),
+    intervalDays: safeDays,
+    nextAt,
+    lastAddedAt: null,
+  }
+  recurringRules.value.push(rule)
+  return rule
+}
+
+function updateRecurringName(listId, oldName, item) {
+  const oldKey = historyKey(oldName)
+  const rule = recurringRules.value.find(
+    (entry) => entry.listId === listId && historyKey(entry.name) === oldKey,
+  )
+  if (!rule) return
+  rule.name = item.name
+  rule.emoji = item.emoji || guessEmoji(item.name)
+}
+
+function processRecurring(now = Date.now()) {
+  const added = []
+  const createdLists = []
+  let changed = false
+
+  for (const rule of recurringRules.value) {
+    if (rule.nextAt > now) continue
+
+    let target = lists.value.find((list) => list.id === rule.listId && !list.completedAt)
+    if (!target) {
+      target = lists.value.find(
+        (list) => !list.completedAt && list.name.toLowerCase() === rule.listName.toLowerCase(),
+      )
+    }
+    if (!target) {
+      target = createListRecord(uniqueListName(rule.listName))
+      target.emoji = rule.listEmoji || guessListEmoji(rule.listName)
+      target.color = rule.listColor || colorFor(rule.listName)
+      lists.value.push(target)
+      createdLists.push(target)
+    }
+
+    const exists = target.items.some(
+      (item) => !item.picked && item.name.trim().toLowerCase() === rule.name.toLowerCase(),
+    )
+    if (!exists) {
+      target.items.push({
+        id: uid(),
+        name: rule.name,
+        emoji: rule.emoji || guessEmoji(rule.name),
+        createdAt: Date.now(),
+        picked: false,
+        qty: 0,
+        unitPrice: 0,
+        total: 0,
+        pickedAt: null,
+      })
+      added.push({ list: target, name: rule.name })
+    }
+
+    rule.listId = target.id
+    rule.listName = target.name
+    rule.listEmoji = target.emoji
+    rule.listColor = target.color
+
+    const step = rule.intervalDays * DAY_MS
+    let next = rule.nextAt
+    while (next <= now) next += step
+    rule.nextAt = next
+    rule.lastAddedAt = Date.now()
+    changed = true
+  }
+
+  return { added, createdLists }
+}
+
 function recordItemUse(name, emoji) {
   const clean = String(name).trim().replace(/\s+/g, ' ').slice(0, MAX_ITEM_NAME)
   const key = historyKey(clean)
@@ -244,6 +537,38 @@ const summary = computed(() => {
   }
 })
 
+const monthlySpending = computed(() => {
+  const groups = new Map()
+
+  for (const list of lists.value) {
+    if (!list.completedAt) continue
+    const date = new Date(list.completedAt)
+    if (Number.isNaN(date.getTime())) continue
+
+    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
+    const stats = statsFor(list)
+    const existing = groups.get(key)
+    if (existing) {
+      existing.total = roundMoney(existing.total + stats.totalSpent)
+      existing.listCount += 1
+      existing.itemCount += stats.pickedCount
+      existing.latestAt = Math.max(existing.latestAt, list.completedAt || 0)
+    } else {
+      groups.set(key, {
+        key,
+        label: monthLabel(list.completedAt),
+        total: roundMoney(stats.totalSpent),
+        listCount: 1,
+        itemCount: stats.pickedCount,
+        latestAt: list.completedAt || 0,
+        monthStart: new Date(date.getFullYear(), date.getMonth(), 1).getTime(),
+      })
+    }
+  }
+
+  return [...groups.values()].sort((a, b) => b.monthStart - a.monthStart)
+})
+
 function getList(id) {
   return lists.value.find((list) => list.id === id) || null
 }
@@ -281,7 +606,13 @@ function removeList(id) {
   if (index === -1) return null
 
   const [list] = lists.value.splice(index, 1)
-  return { list, index }
+  const removedRules = []
+  for (let ruleIndex = recurringRules.value.length - 1; ruleIndex >= 0; ruleIndex -= 1) {
+    if (recurringRules.value[ruleIndex].listId === id) {
+      removedRules.unshift(recurringRules.value.splice(ruleIndex, 1)[0])
+    }
+  }
+  return { list, index, recurringRules: removedRules }
 }
 
 function restoreList(entry) {
@@ -290,6 +621,14 @@ function restoreList(entry) {
 
   const index = Math.min(Math.max(0, Number(entry.index) || 0), lists.value.length)
   lists.value.splice(index, 0, entry.list)
+
+  if (Array.isArray(entry.recurringRules)) {
+    for (const rule of entry.recurringRules) {
+      if (!recurringRules.value.some((existing) => existing.id === rule.id)) {
+        recurringRules.value.push(rule)
+      }
+    }
+  }
 }
 
 function completeList(id) {
@@ -339,6 +678,29 @@ function addItem(listId, name, emoji = '') {
   return { ok: true, item }
 }
 
+function updateItemName(listId, itemId, name) {
+  const list = getList(listId)
+  if (!list) return { ok: false, reason: 'missing' }
+  const item = list.items.find((entry) => entry.id === itemId)
+  if (!item) return { ok: false, reason: 'missing' }
+
+  const clean = String(name).trim().replace(/\s+/g, ' ')
+  if (!clean) return { ok: false, reason: 'empty' }
+
+  const duplicate = list.items.some(
+    (entry) =>
+      entry.id !== itemId &&
+      entry.picked === item.picked &&
+      entry.name.toLowerCase() === clean.toLowerCase(),
+  )
+  if (duplicate) return { ok: false, reason: 'duplicate' }
+
+  const oldName = item.name
+  item.name = clean.slice(0, MAX_ITEM_NAME)
+  updateRecurringName(listId, oldName, item)
+  return { ok: true, item }
+}
+
 function removeItem(listId, itemId) {
   const list = getList(listId)
   if (!list) return null
@@ -348,6 +710,39 @@ function removeItem(listId, itemId) {
 
   const [removed] = list.items.splice(index, 1)
   return removed
+}
+
+function updatePickedItem(listId, itemId, payload = {}) {
+  const list = getList(listId)
+  if (!list) return { ok: false, reason: 'missing' }
+  const item = list.items.find((entry) => entry.id === itemId)
+  if (!item) return { ok: false, reason: 'missing' }
+
+  let nextName = item.name
+  if (payload.name !== undefined) {
+    const clean = String(payload.name).trim().replace(/\s+/g, ' ').slice(0, MAX_ITEM_NAME)
+    if (!clean) return { ok: false, reason: 'empty' }
+    const duplicate = list.items.some(
+      (entry) =>
+        entry.id !== itemId &&
+        entry.picked &&
+        entry.name.toLowerCase() === clean.toLowerCase(),
+    )
+    if (duplicate) return { ok: false, reason: 'duplicate' }
+    nextName = clean
+  }
+
+  const safeQty = Math.min(999, Math.max(1, Math.round(Number(payload.qty) || 1)))
+  const safePrice = Math.max(0, Number(payload.unitPrice) || 0)
+  const oldName = item.name
+  item.name = nextName
+  item.picked = true
+  item.qty = safeQty
+  item.unitPrice = roundMoney(safePrice)
+  item.total = roundMoney(safeQty * safePrice)
+  item.pickedAt = item.pickedAt || Date.now()
+  updateRecurringName(listId, oldName, item)
+  return { ok: true, item }
 }
 
 function pickItem(listId, itemId, qty, unitPrice) {
@@ -425,15 +820,27 @@ export function useShoppingList() {
     getList,
     getStats,
     statsFor,
+    monthlySpending,
+    templates,
+    recurringRules,
     createList,
     updateListStyle,
     completeList,
     reopenList,
     removeList,
     restoreList,
+    saveListAsTemplate,
+    createListFromTemplate,
+    removeTemplate,
+    restoreTemplate,
+    recurringDaysFor,
+    setRecurring,
+    processRecurring,
     addItem,
+    updateItemName,
     removeItem,
     pickItem,
+    updatePickedItem,
     undoPick,
     clearBought,
     clearList,

@@ -15,6 +15,7 @@ import { useToast } from '../composables/useToast'
 import { relativeTime } from '../lib/date'
 import { formatBaht } from '../lib/format'
 import { toneMeta } from '../lib/listStyle'
+import { formatShoppingListText, shareText } from '../lib/share'
 
 const props = defineProps({
   listId: { type: String, required: true },
@@ -26,8 +27,10 @@ const {
   getList,
   getStats,
   addItem,
+  updateItemName,
   removeItem,
   pickItem,
+  updatePickedItem,
   undoPick,
   clearBought,
   clearList,
@@ -36,6 +39,9 @@ const {
   completeList,
   reopenList,
   frequentItems,
+  saveListAsTemplate,
+  recurringDaysFor,
+  setRecurring,
 } = useShoppingList()
 
 const { showToast, dismissToast } = useToast()
@@ -77,12 +83,18 @@ const canComplete = computed(
 const newName = ref('')
 const addInput = ref(null)
 const sheetOpen = ref(false)
+const sheetMode = ref('pick')
 const activeItem = ref(null)
 const styleOpen = ref(false)
 const historyOpen = ref(false)
 const compareOpen = ref(false)
 const congratsOpen = ref(false)
 const completedSummary = ref(null)
+
+const activeRepeatDays = computed(() => {
+  if (!activeItem.value) return 0
+  return recurringDaysFor(props.listId, activeItem.value.name)
+})
 
 function handleComplete() {
   const result = completeList(props.listId)
@@ -150,6 +162,14 @@ async function quickAdd(entry, index = 0) {
 function openPick(item) {
   dismissToast()
   activeItem.value = item
+  sheetMode.value = 'pick'
+  sheetOpen.value = true
+}
+
+function openEdit(item) {
+  dismissToast()
+  activeItem.value = item
+  sheetMode.value = 'edit'
   sheetOpen.value = true
 }
 
@@ -157,17 +177,38 @@ function closeSheet() {
   sheetOpen.value = false
 }
 
-function handleConfirm({ qty, unitPrice }) {
+function handleConfirm({ name, qty, unitPrice, repeatDays }) {
   if (!activeItem.value) return
-  const item = activeItem.value
-  pickItem(props.listId, item.id, qty, unitPrice)
+  const target = activeItem.value
+
+  if (sheetMode.value === 'edit') {
+    const result = updatePickedItem(props.listId, target.id, { name, qty, unitPrice })
+    if (!result.ok) {
+      if (result.reason === 'duplicate') showToast('มีรายการชื่อนี้อยู่ในรายการที่หยิบแล้ว')
+      return
+    }
+    setRecurring(props.listId, target.id, repeatDays)
+    sheetOpen.value = false
+    showToast(
+      repeatDays
+        ? `บันทึกการแก้ไข “${result.item.name}” · ซื้อซ้ำทุก ${repeatDays} วัน`
+        : `บันทึกการแก้ไข “${result.item.name}” แล้ว`,
+    )
+    return
+  }
+
+  pickItem(props.listId, target.id, qty, unitPrice)
+  setRecurring(props.listId, target.id, repeatDays)
   sheetOpen.value = false
 
   const total = Math.round(qty * unitPrice * 100) / 100
-  showToast(`หยิบ “${item.name}” แล้ว · ฿${formatBaht(total)}`, {
-    label: 'เลิกทำ',
-    run: () => undoPick(props.listId, item.id),
-  })
+  showToast(
+    `หยิบ “${target.name}” แล้ว · ฿${formatBaht(total)}${repeatDays ? ` · ซื้อซ้ำทุก ${repeatDays} วัน` : ''}`,
+    {
+      label: 'เลิกทำ',
+      run: () => undoPick(props.listId, target.id),
+    },
+  )
 }
 
 function handleRemoveFromSheet() {
@@ -191,6 +232,35 @@ function handleRemove(item) {
     label: 'เลิกทำ',
     run: () => restoreItems(props.listId, [removed]),
   })
+}
+
+function handleRename(item, name) {
+  const result = updateItemName(props.listId, item.id, name)
+  if (!result.ok) {
+    if (result.reason === 'duplicate') showToast('มีรายการชื่อนี้อยู่ใน list แล้ว')
+    return
+  }
+  showToast(`เปลี่ยนชื่อเป็น “${result.item.name}” แล้ว`)
+}
+
+function handleSaveTemplate() {
+  const result = saveListAsTemplate(props.listId)
+  if (!result) {
+    showToast('ยังไม่มีรายการให้บันทึกเป็นแม่แบบ')
+    return
+  }
+  showToast(
+    result.updated
+      ? `อัปเดตแม่แบบ “${result.template.name}” แล้ว`
+      : `บันทึก “${result.template.name}” เป็นแม่แบบแล้ว`,
+  )
+}
+
+async function handleShare() {
+  if (!list.value) return
+  const result = await shareText(formatShoppingListText(list.value), list.value.name)
+  if (result === 'copied') showToast('คัดลอก list ลงคลิปบอร์ดแล้ว')
+  else if (result === 'failed') showToast('คัดลอกไม่สำเร็จ ลองใหม่อีกครั้ง')
 }
 
 function handleUndo(item) {
@@ -270,6 +340,19 @@ function handleClearList() {
       </span>
 
       <div class="list-toolbar-actions">
+        <button type="button" class="compare-list-btn" @click="handleShare">
+          <AppIcon name="share" :size="13" />
+          แชร์
+        </button>
+        <button
+          v-if="stats.itemCount"
+          type="button"
+          class="clear-list-btn"
+          @click="handleSaveTemplate"
+        >
+          <AppIcon name="bookmark" :size="13" />
+          บันทึกแม่แบบ
+        </button>
         <button type="button" class="compare-list-btn" @click="compareOpen = true">
           <AppIcon name="chart" :size="13" />
           เทียบราคา
@@ -346,7 +429,9 @@ function handleClearList() {
           v-for="item in pendingItems"
           :key="item.id"
           :item="item"
+          :repeat-days="recurringDaysFor(list.id, item.name)"
           @pick="openPick"
+          @rename="handleRename"
           @remove="handleRemove"
         />
       </TransitionGroup>
@@ -429,7 +514,9 @@ function handleClearList() {
           :key="item.id"
           :item="item"
           :allow-undo="!isCompleted"
+          :repeat-days="recurringDaysFor(list.id, item.name)"
           @undo="handleUndo"
+          @edit="openEdit"
         />
       </TransitionGroup>
     </section>
@@ -483,6 +570,8 @@ function handleClearList() {
   <PickSheet
     :open="sheetOpen"
     :item="activeItem"
+    :mode="sheetMode"
+    :initial-repeat-days="activeRepeatDays"
     @close="closeSheet"
     @confirm="handleConfirm"
     @remove="handleRemoveFromSheet"

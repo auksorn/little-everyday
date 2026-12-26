@@ -7,6 +7,7 @@ const defaults = {
   reduceMotion: false,
   celebrate: true,
   quickCount: 6,
+  notifyDue: false,
 }
 
 function sanitize(raw) {
@@ -17,6 +18,7 @@ function sanitize(raw) {
     reduceMotion: Boolean(source.reduceMotion),
     celebrate: source.celebrate !== false,
     quickCount: [3, 6, 9].includes(quickCount) ? quickCount : defaults.quickCount,
+    notifyDue: Boolean(source.notifyDue),
   }
 }
 

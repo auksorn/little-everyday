@@ -7,15 +7,27 @@ import { formatBaht } from '../lib/format'
 const props = defineProps({
   open: { type: Boolean, default: false },
   item: { type: Object, default: null },
+  mode: { type: String, default: 'pick' },
+  initialRepeatDays: { type: Number, default: 0 },
 })
 
 const emit = defineEmits(['close', 'confirm', 'remove'])
 
+const repeatOptions = [
+  { value: 0, label: 'ไม่ซ้ำ' },
+  { value: 7, label: 'ทุก 7 วัน' },
+  { value: 14, label: 'ทุก 14 วัน' },
+  { value: 30, label: 'ทุก 30 วัน' },
+]
+
 const qty = ref(1)
 const price = ref('')
+const name = ref('')
+const repeatDays = ref(0)
 const sheetEl = ref(null)
 
 const tone = computed(() => toneFor(props.item?.name || ''))
+const isEdit = computed(() => props.mode === 'edit')
 
 const priceNumber = computed(() => {
   if (!price.value || price.value === '.') return null
@@ -23,7 +35,12 @@ const priceNumber = computed(() => {
   return Number.isFinite(value) ? value : null
 })
 
-const isValid = computed(() => priceNumber.value !== null && priceNumber.value >= 0)
+const isValid = computed(
+  () =>
+    priceNumber.value !== null &&
+    priceNumber.value >= 0 &&
+    (!isEdit.value || name.value.trim().length > 0),
+)
 
 const total = computed(() => {
   const value = qty.value * (priceNumber.value || 0)
@@ -31,8 +48,16 @@ const total = computed(() => {
 })
 
 function reset() {
-  qty.value = 1
-  price.value = ''
+  if (isEdit.value && props.item) {
+    qty.value = props.item.qty || 1
+    price.value = props.item.unitPrice ? String(props.item.unitPrice) : ''
+    name.value = props.item.name || ''
+  } else {
+    qty.value = 1
+    price.value = ''
+    name.value = props.item?.name || ''
+  }
+  repeatDays.value = props.initialRepeatDays || 0
 }
 
 watch(
@@ -44,6 +69,13 @@ watch(
       await nextTick()
       sheetEl.value?.focus({ preventScroll: true })
     }
+  },
+)
+
+watch(
+  () => props.initialRepeatDays,
+  (value) => {
+    if (props.open) repeatDays.value = Number(value) || 0
   },
 )
 
@@ -72,7 +104,12 @@ function onPriceInput(event) {
 
 function submit() {
   if (!isValid.value || !props.item) return
-  emit('confirm', { qty: qty.value, unitPrice: priceNumber.value })
+  emit('confirm', {
+    name: name.value.trim(),
+    qty: qty.value,
+    unitPrice: priceNumber.value,
+    repeatDays: repeatDays.value,
+  })
 }
 
 function onKeydown(event) {
@@ -143,12 +180,31 @@ onBeforeUnmount(() => {
               {{ item.emoji }}
             </span>
             <div class="sheet-heading">
-              <h2 id="pick-sheet-title" class="sheet-title">{{ item.name }}</h2>
-              <p class="sheet-sub">กรอกจำนวนและราคาที่หยิบ</p>
+              <h2 id="pick-sheet-title" class="sheet-title">{{ isEdit ? 'แก้ไขรายการ' : item.name }}</h2>
+              <p class="sheet-sub">
+                {{ isEdit ? 'แก้ชื่อ จำนวน ราคา และการซื้อซ้ำ' : 'กรอกจำนวนและราคาที่หยิบ' }}
+              </p>
             </div>
           </header>
 
           <div class="sheet-body">
+            <div v-if="isEdit">
+              <label class="field-label" for="pick-name">ชื่อรายการ</label>
+              <div class="price-field text-field">
+                <input
+                  id="pick-name"
+                  v-model="name"
+                  class="price-input text-input"
+                  type="text"
+                  maxlength="80"
+                  autocomplete="off"
+                  enterkeyhint="done"
+                  placeholder="ชื่อรายการ"
+                  @keydown.enter.prevent="submit"
+                />
+              </div>
+            </div>
+
             <div>
               <span class="field-label">จำนวน</span>
               <div class="stepper">
@@ -191,6 +247,23 @@ onBeforeUnmount(() => {
                 />
               </div>
             </div>
+
+            <div>
+              <span class="field-label">ซื้อซ้ำอัตโนมัติ</span>
+              <div class="setting-choice" role="group" aria-label="ตั้งเวลาซื้อซ้ำ">
+                <button
+                  v-for="option in repeatOptions"
+                  :key="option.value"
+                  type="button"
+                  class="choice-btn"
+                  :class="{ 'choice-btn--active': repeatDays === option.value }"
+                  :aria-pressed="repeatDays === option.value"
+                  @click="repeatDays = option.value"
+                >
+                  {{ option.label }}
+                </button>
+              </div>
+            </div>
           </div>
 
           <div class="sheet-total">
@@ -200,14 +273,18 @@ onBeforeUnmount(() => {
 
           <button type="button" class="confirm-btn" :disabled="!isValid" @click="submit">
             <AppIcon name="check" :size="18" />
-            ยืนยันการหยิบ
+            {{ isEdit ? 'บันทึกการแก้ไข' : 'ยืนยันการหยิบ' }}
           </button>
 
           <p class="hint">
             {{
-              isValid
-                ? `${qty} ชิ้น × ฿${formatBaht(priceNumber)}`
-                : 'กรอกราคาต่อชิ้นเพื่อคำนวณยอดรวม'
+              !isValid
+                ? isEdit && !name.trim()
+                  ? 'กรอกชื่อรายการก่อนบันทึก'
+                  : 'กรอกราคาต่อชิ้นเพื่อคำนวณยอดรวม'
+                : `${qty} ชิ้น × ฿${formatBaht(priceNumber)}${
+                    repeatDays ? ` · ซื้อซ้ำทุก ${repeatDays} วัน` : ''
+                  }`
             }}
           </p>
 

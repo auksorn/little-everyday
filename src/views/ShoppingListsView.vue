@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import CongratsOverlay from '../components/CongratsOverlay.vue'
 import ListStyleSheet from '../components/ListStyleSheet.vue'
@@ -12,20 +12,36 @@ import { relativeTime } from '../lib/date'
 import { formatBaht } from '../lib/format'
 import { toneMeta } from '../lib/listStyle'
 
-defineEmits(['back', 'open'])
+const emit = defineEmits(['back', 'open'])
 
 const {
   activeListsWithStats,
   completedListsWithStats,
+  monthlySpending,
+  templates,
   createList,
   updateListStyle,
   completeList,
   reopenList,
   removeList,
   restoreList,
+  saveListAsTemplate,
+  createListFromTemplate,
+  removeTemplate,
+  restoreTemplate,
 } = useShoppingList()
 const { showToast } = useToast()
 const { settings } = useSettings()
+
+const historyQuery = ref('')
+const filteredCompletedLists = computed(() => {
+  const query = historyQuery.value.trim().toLowerCase()
+  if (!query) return completedListsWithStats.value
+  return completedListsWithStats.value.filter(({ list }) => {
+    if (list.name.toLowerCase().includes(query)) return true
+    return list.items.some((item) => item.name.toLowerCase().includes(query))
+  })
+})
 
 const presets = [
   { emoji: '🍎', name: 'ของกิน' },
@@ -109,6 +125,22 @@ async function handleCongratsClose() {
   await nextTick()
   historySection.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
+
+function handleUseTemplate(template) {
+  const result = createListFromTemplate(template.id)
+  if (!result) return
+  emit('open', result.list.id)
+  nextTick(() => showToast(`สร้าง list “${result.list.name}” จากแม่แบบแล้ว`))
+}
+
+function handleRemoveTemplate(template) {
+  const removed = removeTemplate(template.id)
+  if (!removed) return
+  showToast(`ลบแม่แบบ “${removed.name}” แล้ว`, {
+    label: 'เลิกทำ',
+    run: () => restoreTemplate(removed),
+  })
+}
 </script>
 
 <template>
@@ -163,6 +195,52 @@ async function handleCongratsClose() {
         </div>
       </div>
     </form>
+
+    <section v-if="templates.length" class="section" aria-labelledby="templates-heading">
+      <div class="section-head">
+        <h2 id="templates-heading">
+          แม่แบบของฉัน
+          <span class="count-badge">{{ templates.length }}</span>
+        </h2>
+        <span class="section-hint">บันทึกจากหน้า list แล้วกดใช้ซ้ำได้</span>
+      </div>
+
+      <TransitionGroup name="list" tag="ul" class="history-list">
+        <li v-for="template in templates" :key="template.id" class="history-card">
+          <span class="history-emoji" :class="`tone-${template.color}`" aria-hidden="true">
+            {{ template.emoji }}
+          </span>
+          <div class="history-info">
+            <span class="history-name">{{ template.name }}</span>
+            <span class="history-meta">
+              {{ template.items.length }} รายการ
+              <template v-if="template.items.length">
+                · {{ template.items.slice(0, 3).map((item) => item.name).join(', ') }}{{ template.items.length > 3 ? '…' : '' }}
+              </template>
+            </span>
+          </div>
+          <div class="history-actions">
+            <button
+              type="button"
+              class="history-reopen"
+              :aria-label="`ใช้แม่แบบ ${template.name}`"
+              @click="handleUseTemplate(template)"
+            >
+              <AppIcon name="plus" :size="13" />
+              ใช้
+            </button>
+            <button
+              type="button"
+              class="history-delete"
+              :aria-label="`ลบแม่แบบ ${template.name}`"
+              @click="handleRemoveTemplate(template)"
+            >
+              <AppIcon name="trash" :size="14" />
+            </button>
+          </div>
+        </li>
+      </TransitionGroup>
+    </section>
 
     <section class="section" aria-labelledby="lists-heading">
       <div class="section-head">
@@ -259,6 +337,23 @@ async function handleCongratsClose() {
     </section>
 
     <section
+      v-if="monthlySpending.length"
+      class="section spend-section"
+      aria-labelledby="spending-heading"
+    >
+      <div class="section-head">
+        <h2 id="spending-heading">สรุปค่าใช้จ่ายรายเดือน</h2>
+      </div>
+      <div class="spend-card">
+        <div v-for="month in monthlySpending" :key="month.key" class="spend-row">
+          <span class="spend-month">{{ month.label }}</span>
+          <span class="spend-meta">{{ month.listCount }} list · {{ month.itemCount }} อย่าง</span>
+          <strong class="spend-total">฿{{ formatBaht(month.total) }}</strong>
+        </div>
+      </div>
+    </section>
+
+    <section
       v-if="completedListsWithStats.length"
       ref="historySection"
       class="section history-section"
@@ -271,8 +366,27 @@ async function handleCongratsClose() {
         </h2>
       </div>
 
+      <div class="search-field">
+        <AppIcon name="search" :size="15" />
+        <input
+          v-model="historyQuery"
+          type="search"
+          placeholder="ค้นหาชื่อ list หรือรายการในประวัติ…"
+          aria-label="ค้นหาประวัติ list"
+        />
+        <button
+          v-if="historyQuery"
+          type="button"
+          class="search-clear"
+          aria-label="ล้างคำค้นหา"
+          @click="historyQuery = ''"
+        >
+          <AppIcon name="x" :size="12" />
+        </button>
+      </div>
+
       <TransitionGroup name="list" tag="ul" class="history-list">
-        <li v-for="{ list, stats } in completedListsWithStats" :key="list.id" class="history-card">
+        <li v-for="{ list, stats } in filteredCompletedLists" :key="list.id" class="history-card">
           <span class="history-emoji" :class="`tone-${list.color}`" aria-hidden="true">
             {{ list.emoji }}
           </span>
@@ -306,6 +420,8 @@ async function handleCongratsClose() {
           </div>
         </li>
       </TransitionGroup>
+
+      <p v-if="!filteredCompletedLists.length" class="search-empty">ไม่พบประวัติที่ค้นหา</p>
     </section>
 
     <footer class="footer">

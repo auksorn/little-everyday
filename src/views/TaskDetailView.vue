@@ -1,13 +1,14 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import CongratsOverlay from '../components/CongratsOverlay.vue'
 import ToolTopbar from '../components/ToolTopbar.vue'
 import { useTasks } from '../composables/useTasks'
 import { useSettings } from '../composables/useSettings'
 import { useToast } from '../composables/useToast'
-import { relativeTime } from '../lib/date'
+import { dueStatus, relativeTime } from '../lib/date'
 import { toneFor } from '../lib/emoji'
+import { formatGoalText, shareText } from '../lib/share'
 
 const props = defineProps({
   goalId: { type: String, required: true },
@@ -19,6 +20,9 @@ const {
   getGoal,
   getStats,
   addTodo,
+  updateTodo,
+  setTodoDue,
+  setGoalDue,
   toggleTodo,
   removeTodo,
   clearDone,
@@ -58,9 +62,13 @@ const canComplete = computed(
 )
 
 const newTodo = ref('')
+const newTodoDue = ref('')
 const inputEl = ref(null)
 const congratsOpen = ref(false)
 const completedSummary = ref(null)
+const editingTodoId = ref(null)
+const editingText = ref('')
+const editingDueDate = ref('')
 
 function handleComplete() {
   const result = completeGoal(props.goalId)
@@ -90,15 +98,53 @@ function handleReopen() {
 }
 
 function handleAdd() {
-  const result = addTodo(props.goalId, newTodo.value)
+  const result = addTodo(props.goalId, newTodo.value, newTodoDue.value || null)
   if (!result.ok) {
     if (result.reason === 'duplicate') showToast('มีสิ่งที่ต้องทำข้อนี้อยู่แล้ว')
     return
   }
 
   newTodo.value = ''
+  newTodoDue.value = ''
   inputEl.value?.focus()
   showToast('เพิ่มสิ่งที่ต้องทำแล้ว')
+}
+
+function handleGoalDue(value) {
+  setGoalDue(props.goalId, value || null)
+  showToast(value ? 'ตั้งวันครบกำหนดเป้าหมายแล้ว' : 'ล้างวันครบกำหนดเป้าหมายแล้ว')
+}
+
+function startEditTodo(todo) {
+  editingTodoId.value = todo.id
+  editingText.value = todo.text
+  editingDueDate.value = todo.dueDate || ''
+  nextTick(() => document.querySelector('.task-edit-input')?.focus({ preventScroll: true }))
+}
+
+function cancelEditTodo() {
+  editingTodoId.value = null
+  editingText.value = ''
+  editingDueDate.value = ''
+}
+
+function saveEditTodo(todo) {
+  const result = updateTodo(props.goalId, todo.id, editingText.value)
+  if (!result.ok) {
+    if (result.reason === 'duplicate') showToast('มีสิ่งที่ต้องทำข้อนี้อยู่แล้ว')
+    else if (result.reason === 'empty') showToast('พิมพ์สิ่งที่ต้องทำก่อนบันทึก')
+    return
+  }
+  setTodoDue(props.goalId, todo.id, editingDueDate.value || null)
+  showToast('บันทึกการแก้ไขแล้ว')
+  cancelEditTodo()
+}
+
+async function handleShare() {
+  if (!goal.value) return
+  const result = await shareText(formatGoalText(goal.value), goal.value.title)
+  if (result === 'copied') showToast('คัดลอกเป้าหมายลงคลิปบอร์ดแล้ว')
+  else if (result === 'failed') showToast('คัดลอกไม่สำเร็จ ลองใหม่อีกครั้ง')
 }
 
 function handleToggle(todo) {
@@ -176,10 +222,46 @@ function handleClearTodos() {
         <template v-if="stats.pendingCount">เหลือ {{ stats.pendingCount }} ข้อ</template>
         <template v-else>ทำครบแล้ว</template>
       </span>
-      <button type="button" class="clear-list-btn" @click="handleClearTodos">
-        <AppIcon name="trash" :size="13" />
-        ล้างรายการ
+      <div class="list-toolbar-actions">
+        <button type="button" class="compare-list-btn" @click="handleShare">
+          <AppIcon name="share" :size="13" />
+          แชร์
+        </button>
+        <button type="button" class="clear-list-btn" @click="handleClearTodos">
+          <AppIcon name="trash" :size="13" />
+          ล้างรายการ
+        </button>
+      </div>
+    </div>
+
+    <div v-if="!isCompleted" class="goal-due-row">
+      <label class="goal-due-label">
+        <AppIcon name="calendar" :size="14" />
+        <span>กำหนดเสร็จเป้าหมาย</span>
+        <input
+          class="date-input"
+          type="date"
+          :value="goal.dueDate || ''"
+          aria-label="วันครบกำหนดเป้าหมาย"
+          @change="handleGoalDue($event.target.value)"
+        />
+      </label>
+      <button
+        v-if="goal.dueDate"
+        type="button"
+        class="icon-btn"
+        aria-label="ล้างวันครบกำหนดเป้าหมาย"
+        @click="handleGoalDue('')"
+      >
+        <AppIcon name="x" :size="13" />
       </button>
+      <span
+        v-if="goal.dueDate"
+        class="due-badge"
+        :class="`due-badge--${dueStatus(goal.dueDate)?.state || 'upcoming'}`"
+      >
+        {{ dueStatus(goal.dueDate)?.label }}
+      </span>
     </div>
 
     <form v-if="!isCompleted" class="add-card add-card--simple" @submit.prevent="handleAdd">
@@ -200,6 +282,19 @@ function handleClearTodos() {
           <AppIcon name="plus" :size="21" />
         </button>
       </div>
+      <div class="add-due-row">
+        <label class="add-due-label">
+          <AppIcon name="calendar" :size="13" />
+          กำหนดเสร็จ
+        </label>
+        <input
+          v-model="newTodoDue"
+          class="date-input date-input--sm"
+          type="date"
+          aria-label="วันครบกำหนดของสิ่งที่ต้องทำ"
+        />
+        <button v-if="newTodoDue" type="button" class="text-btn" @click="newTodoDue = ''">ล้าง</button>
+      </div>
     </form>
 
     <section v-if="!isCompleted" class="section" aria-labelledby="goal-todo-heading">
@@ -215,18 +310,77 @@ function handleClearTodos() {
 
       <TransitionGroup name="list" tag="ul" class="list">
         <li v-for="todo in pendingTodos" :key="todo.id" class="task-item">
-          <button type="button" class="task-main" @click="handleToggle(todo)">
-            <span class="task-check" aria-hidden="true"></span>
-            <span class="task-name">{{ todo.text }}</span>
-          </button>
-          <button
-            type="button"
-            class="task-delete"
-            :aria-label="`ลบ ${todo.text}`"
-            @click="handleRemove(todo)"
+          <form
+            v-if="editingTodoId === todo.id"
+            class="task-edit-form"
+            @submit.prevent="saveEditTodo(todo)"
           >
-            <AppIcon name="trash" :size="15" />
-          </button>
+            <div class="task-edit-row">
+              <input
+                v-model="editingText"
+                class="task-edit-input"
+                type="text"
+                maxlength="160"
+                aria-label="แก้ไขข้อความสิ่งที่ต้องทำ"
+                autocomplete="off"
+                @keydown.esc.prevent="cancelEditTodo"
+              />
+              <button type="submit" class="task-delete task-save" aria-label="บันทึกการแก้ไข">
+                <AppIcon name="check" :size="15" />
+              </button>
+              <button type="button" class="task-delete" aria-label="ยกเลิกการแก้ไข" @click="cancelEditTodo">
+                <AppIcon name="x" :size="15" />
+              </button>
+            </div>
+            <div class="task-edit-due">
+              <label class="add-due-label">
+                <AppIcon name="calendar" :size="13" />
+                กำหนดเสร็จ
+              </label>
+              <input
+                v-model="editingDueDate"
+                class="date-input date-input--sm"
+                type="date"
+                aria-label="วันครบกำหนดของสิ่งที่ต้องทำ"
+              />
+              <button v-if="editingDueDate" type="button" class="text-btn" @click="editingDueDate = ''">
+                ล้าง
+              </button>
+            </div>
+          </form>
+
+          <template v-else>
+            <button type="button" class="task-main" @click="handleToggle(todo)">
+              <span class="task-check" aria-hidden="true"></span>
+              <span class="task-text">
+                <span class="task-name">{{ todo.text }}</span>
+                <span
+                  v-if="todo.dueDate"
+                  class="due-badge due-badge--sm"
+                  :class="`due-badge--${dueStatus(todo.dueDate)?.state || 'upcoming'}`"
+                >
+                  <AppIcon name="calendar" :size="10" />
+                  {{ dueStatus(todo.dueDate)?.shortLabel }}
+                </span>
+              </span>
+            </button>
+            <button
+              type="button"
+              class="task-delete"
+              :aria-label="`แก้ไข ${todo.text}`"
+              @click="startEditTodo(todo)"
+            >
+              <AppIcon name="pencil" :size="14" />
+            </button>
+            <button
+              type="button"
+              class="task-delete"
+              :aria-label="`ลบ ${todo.text}`"
+              @click="handleRemove(todo)"
+            >
+              <AppIcon name="trash" :size="15" />
+            </button>
+          </template>
         </li>
       </TransitionGroup>
 
@@ -257,21 +411,81 @@ function handleClearTodos() {
 
       <TransitionGroup name="list" tag="ul" class="list list--bought">
         <li v-for="todo in doneTodos" :key="todo.id" class="task-item task-item--done">
-          <button type="button" class="task-main" :disabled="isCompleted" @click="handleToggle(todo)">
-            <span class="task-check task-check--done" aria-hidden="true">
-              <AppIcon name="check" :size="13" />
-            </span>
-            <span class="task-name">{{ todo.text }}</span>
-          </button>
-          <button
-            v-if="!isCompleted"
-            type="button"
-            class="task-delete"
-            :aria-label="`ลบ ${todo.text}`"
-            @click="handleRemove(todo)"
+          <form
+            v-if="editingTodoId === todo.id"
+            class="task-edit-form"
+            @submit.prevent="saveEditTodo(todo)"
           >
-            <AppIcon name="trash" :size="15" />
-          </button>
+            <div class="task-edit-row">
+              <input
+                v-model="editingText"
+                class="task-edit-input"
+                type="text"
+                maxlength="160"
+                aria-label="แก้ไขข้อความสิ่งที่ต้องทำ"
+                autocomplete="off"
+                @keydown.esc.prevent="cancelEditTodo"
+              />
+              <button type="submit" class="task-delete task-save" aria-label="บันทึกการแก้ไข">
+                <AppIcon name="check" :size="15" />
+              </button>
+              <button type="button" class="task-delete" aria-label="ยกเลิกการแก้ไข" @click="cancelEditTodo">
+                <AppIcon name="x" :size="15" />
+              </button>
+            </div>
+            <div class="task-edit-due">
+              <label class="add-due-label">
+                <AppIcon name="calendar" :size="13" />
+                กำหนดเสร็จ
+              </label>
+              <input
+                v-model="editingDueDate"
+                class="date-input date-input--sm"
+                type="date"
+                aria-label="วันครบกำหนดของสิ่งที่ต้องทำ"
+              />
+              <button v-if="editingDueDate" type="button" class="text-btn" @click="editingDueDate = ''">
+                ล้าง
+              </button>
+            </div>
+          </form>
+
+          <template v-else>
+            <button type="button" class="task-main" :disabled="isCompleted" @click="handleToggle(todo)">
+              <span class="task-check task-check--done" aria-hidden="true">
+                <AppIcon name="check" :size="13" />
+              </span>
+              <span class="task-text">
+                <span class="task-name">{{ todo.text }}</span>
+                <span
+                  v-if="todo.dueDate"
+                  class="due-badge due-badge--sm"
+                  :class="`due-badge--${dueStatus(todo.dueDate)?.state || 'upcoming'}`"
+                >
+                  <AppIcon name="calendar" :size="10" />
+                  {{ dueStatus(todo.dueDate)?.shortLabel }}
+                </span>
+              </span>
+            </button>
+            <button
+              v-if="!isCompleted"
+              type="button"
+              class="task-delete"
+              :aria-label="`แก้ไข ${todo.text}`"
+              @click="startEditTodo(todo)"
+            >
+              <AppIcon name="pencil" :size="14" />
+            </button>
+            <button
+              v-if="!isCompleted"
+              type="button"
+              class="task-delete"
+              :aria-label="`ลบ ${todo.text}`"
+              @click="handleRemove(todo)"
+            >
+              <AppIcon name="trash" :size="15" />
+            </button>
+          </template>
         </li>
       </TransitionGroup>
     </section>
